@@ -1,140 +1,112 @@
 import streamlit as st
-from agno.agent import Agent
-from agno.knowledge.embedder.ollama import OllamaEmbedder
-from agno.knowledge.knowledge import Knowledge
-from agno.models.ollama import Ollama
-from agno.vectordb.lancedb import LanceDb, SearchType
+import os
+import time
+from rag_pipeline.pipeline import process_pdf, add_data, chain
+from rag_pipeline.utils import display_base64_image
 
-# Page configuration
-st.set_page_config(
-    page_title="Agentic RAG with Google's EmbeddingGemma",
-    page_icon="🔥",
-    layout="wide"
-)
+# ✅ LangChain / OpenAI / Groq setup
+from langchain_groq import ChatGroq
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_openai import ChatOpenAI
 
-@st.cache_resource
-def load_knowledge_base():
-    knowledge_base = Knowledge(
-        vector_db=LanceDb(
-            table_name="recipes",
-            uri="tmp/lancedb",
-            search_type=SearchType.vector,
-            embedder=OllamaEmbedder(id="embeddinggemma:latest", dimensions=768),
-        ),
-    )
-    return knowledge_base
+st.set_page_config(page_title="Multi-modal RAG Q&A", layout="wide")
+st.title("📄 Multi-modal RAG PDF Q&A")
 
-# Initialize URLs in session state
-if 'urls' not in st.session_state:
-    st.session_state.urls = []
-if 'urls_loaded' not in st.session_state:
-    st.session_state.urls_loaded = set()
+# ---------------- Upload PDF ----------------
+uploaded_file = st.file_uploader("Upload a PDF file", type=["pdf"])
+if uploaded_file:
+    os.makedirs("uploads", exist_ok=True)
+    file_path = f"uploads/{uploaded_file.name}"
+    with open(file_path, "wb") as f:
+        f.write(uploaded_file.read())
+    st.success("PDF uploaded successfully!")
 
-kb = load_knowledge_base()
+    # ---------------- Extract PDF ----------------
+    texts, tables, images = process_pdf(file_path)
+    st.write(f"Extracted {len(texts)} text chunks, {len(tables)} tables, {len(images)} images.")
 
-# Load initial URLs if any (only load once per URL)
-for url in st.session_state.urls:
-    if url not in st.session_state.urls_loaded:
-        kb.add_content(url=url)
-        st.session_state.urls_loaded.add(url)
+    # ---------------- Summarize Text ----------------
+    st.info("Summarizing text...")
+    os.environ["GROQ_API_KEY"] = os.getenv("GROQ_API_KEY")  # make sure key is set
 
-agent = Agent(
-    model=Ollama(id="llama3.2:latest"),
-    knowledge=kb,
-    instructions=[
-        "Search the knowledge base for relevant information and base your answers on it.",
-        "Be clear, and generate well-structured answers.",
-        "Use clear headings, bullet points, or numbered lists where appropriate.",
-    ],
-    search_knowledge=True,
-    debug_mode=False,
-    markdown=True,
-)
-
-# Sidebar for adding knowledge sources
-with st.sidebar:
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.image("google.png")
-    with col2:
-        st.image("ollama.png")
-    with col3:
-        st.image("agno.png")
-    st.header("🌐 Add Knowledge Sources")
-    new_url = st.text_input(
-        "Add URL",
-        placeholder="https://example.com/sample.pdf",
-        help="Enter a PDF URL to add to the knowledge base",
-    )
-    if st.button("➕ Add URL", type="primary"):
-        if new_url:
-            if new_url not in st.session_state.urls:
-                st.session_state.urls.append(new_url)
-                with st.spinner("📥 Adding new URL..."):
-                    kb.add_content(url=new_url)
-                    st.session_state.urls_loaded.add(new_url)
-                st.success(f"✅ Added: {new_url}")
-                st.rerun()
-            else:
-                st.warning("This URL has already been added.")
-        else:
-            st.error("Please enter a URL")
-
-    # Display current URLs
-    if st.session_state.urls:
-        st.subheader("📚 Current Knowledge Sources")
-        for i, url in enumerate(st.session_state.urls, 1):
-            st.markdown(f"{i}. {url}")
-
-# Main title and description
-st.title("🔥 DocuMind AI")
-st.markdown(
+    groq_model = ChatGroq(model="llama-3.1-8b-instant", temperature=0.5)
+    prompt_text = """
+    You are an assistant tasked with summarizing tables and text.
+    Give a concise summary of the table or text.
+    Respond only with the summary, no additional comment.
+    Table or text chunk: {element}
     """
-This app demonstrates an agentic RAG system using local models via [Ollama](https://ollama.com/):
+    prompt = ChatPromptTemplate.from_template(prompt_text)
+    summarize_chain = {"element": lambda x: x} | prompt | groq_model | StrOutputParser()
 
-- **EmbeddingGemma** for creating vector embeddings
-- **LanceDB** as the local vector database
+    text_summaries = []
+    for t in texts:
+        try:
+            summary = summarize_chain.invoke(t.text if hasattr(t, "text") else str(t))
+            text_summaries.append(summary)
+            time.sleep(1)
+        except Exception as e:
+            st.warning(f"Text summarization failed: {e}")
+            text_summaries.append("")
 
-Add PDF URLs in the sidebar to start and ask questions about the content.
-    """
-)
-                
-query = st.text_input("Enter your question:")
+    # ---------------- Summarize Tables ----------------
+    table_summaries = []
+    for table in tables:
+        table_text = getattr(table.metadata, "text_as_html", "")
+        try:
+            summary = summarize_chain.invoke(table_text)
+            table_summaries.append(summary)
+            time.sleep(1)
+        except Exception as e:
+            st.warning(f"Table summarization failed: {e}")
+            table_summaries.append("")
 
-# Simple answer generation
-if st.button("🚀 Get Answer", type="primary"):
-    if not query:
-        st.error("Please enter a question")
-    else:
-        st.markdown("### 💡 Answer")
-        
-        with st.spinner("🔍 Searching knowledge and generating answer..."):
-            try:
-                response = ""
-                resp_container = st.empty()
-                gen = agent.run(query, stream=True)
-                for resp_chunk in gen:
-                    # Display response
-                    if resp_chunk.content is not None:
-                        response += resp_chunk.content
-                        resp_container.markdown(response)
-            except Exception as e:
-                st.error(f"Error: {e}")
-
-with st.expander("📖 How This Works"):
-    st.markdown(
-        """
-**This app uses the Agno framework to create an intelligent Q&A system:**
-
-1. **Knowledge Loading**: PDF URLs are processed and stored in LanceDB vector database
-2. **EmbeddingGemma as Embedder**: EmbeddingGemma generates local embeddings for semantic search
-3. **Llama 3.2**: The Llama 3.2 model generates answers based on retrieved context
-
-**Key Components:**
-- `EmbeddingGemma` as the embedder
-- `LanceDB` as the vector database
-- `Knowledge`: Manages document loading from PDF URLs
-- `OllamaEmbedder`: Uses EmbeddingGemma for embeddings
-- `Agno Agent`: Orchestrates everything to answer questions
-        """
+    # ---------------- Summarize Images ----------------
+    st.info("Summarizing images...")
+    os.environ["OPENAI_API_KEY"] = os.getenv("OPENAI_API_KEY")
+    image_model = ChatOpenAI(
+        model="openai/gpt-4o-mini",
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENAI_API_KEY"],
+        temperature=0
     )
+
+    image_summaries = []
+    for img in images:
+        prompt_template = f"""
+        Describe the image in detail. 
+        The image is part of a research paper explaining the topic.
+        Be specific about charts, tables, or diagrams if present.
+        """
+        messages = [
+            ("user", [
+                {"type": "text", "text": prompt_template},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}} 
+            ])
+        ]
+        prompt = ChatPromptTemplate.from_messages(messages)
+        try:
+            summary = (prompt | image_model | StrOutputParser()).invoke({"image": img})
+            image_summaries.append(summary)
+            time.sleep(1)
+        except Exception as e:
+            st.warning(f"Image summarization failed: {e}")
+            image_summaries.append("")
+
+    # ---------------- Add Data to Vectorstore ----------------
+    add_data(texts, text_summaries, tables, table_summaries, images, image_summaries)
+    st.success("PDF processed and vectorized!")
+
+# ---------------- Ask Questions ----------------
+query = st.text_input("Ask a question about the PDF:")
+if query:
+    with st.spinner("Generating answer..."):
+        answer = chain.invoke(query)
+        st.markdown(f"**Answer:** {answer}")
+
+# ---------------- Display Images ----------------
+if st.checkbox("Show extracted images") and uploaded_file:
+    st.subheader("Extracted Images")
+    for img in images:
+        display_base64_image(img)
