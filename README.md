@@ -202,7 +202,10 @@ The server will auto-create `tmp/lancedb/` and `tmp/uploads/` on first run. The 
 
 ## How to Use
 
+
+
 ### Step 1 — Upload documents
+<img width="381" height="949" alt="image" src="https://github.com/user-attachments/assets/324afaf6-9340-4391-a965-2732aa5e7720" />
 
 Drag and drop (or click to browse) one or more files into the **Upload Sources** panel on the left sidebar. Supported formats: PDF, Excel, `.eml`, `.txt`.
 
