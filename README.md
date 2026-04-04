@@ -226,6 +226,8 @@ Type any natural language question in the main query box, e.g.:
 - *"Has the delivery window for international orders changed recently?"*
 
 Hit **🚀 Get Answer** or press `Ctrl+Enter`.
+<img width="1480" height="767" alt="image" src="https://github.com/user-attachments/assets/08f2b96a-7604-42b8-925f-7d3b39b0f994" />
+
 
 ### Step 5 — Review the results
 
