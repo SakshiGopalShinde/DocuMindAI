@@ -293,7 +293,7 @@ SOURCE_A: <filename> | DATE: <YYYY-MM-DD> | VALUE: <value>
 SOURCE_B: <filename> | DATE: <YYYY-MM-DD> | VALUE: <value>
 ---
 ```
-
+#(Twist no 1)
 **Stage 2 — Python date resolution.** The Flask backend parses the LLM's output and resolves each conflict deterministically by comparing ISO date strings. The newer document is always marked as trusted. ISO format ensures correct lexicographic sorting. This stage is intentionally in Python rather than the LLM to guarantee deterministic, auditable results.
 
 ### 5. Answer Generation
@@ -302,7 +302,9 @@ The LLM receives all retrieved chunks in full (no truncation) along with the use
 
 Full text (not truncated summaries) is sent to the LLM because truncating policy clauses mid-sentence was found to produce incorrect answers during testing.
 
-### 6. CRM Ticket Integration
+#(Twist no 2)
+### 6. CRM Ticket Integration 
+<img width="1509" height="862" alt="image" src="https://github.com/user-attachments/assets/2b831ebb-74f6-497e-b38e-3894f6a784a5" />
 
 After every successful query, the answer, sources, conflict notes, and timestamp are pre-populated into a mock CRM ticket form. The form accepts an assignee email and priority level. On submission, the Flask backend generates a unique ticket ID (`TKT-XXXXXXXX`) and returns it. This is designed to be replaced with a real CRM API call (e.g., Freshdesk, Zendesk, Jira Service Management) by swapping out the `/api/ticket` route handler.
 
